@@ -29,6 +29,12 @@ export interface IssueRecord {
     area_ratio: number;
   }>;
   assigned_crew?: string | null;
+  bbmp_zone?: string;
+  bbmp_ward?: string;
+  bbmp_department?: string;
+  bbmp_ticket_ref?: string | null;
+  bbmp_escalated_at?: string | null;
+  resolution_notes?: string | null;
   first_reported_at: string;
   last_reported_at: string;
   resolved_at?: string | null;
@@ -143,6 +149,16 @@ function LeafletMapInner({ issues, selectedIssue, onSelectIssue }: MapComponentP
                     <p>
                       Zone: <span className="font-medium text-slate-800">{issue.zone}</span>
                     </p>
+                    {issue.bbmp_ward && (
+                      <p>
+                        BBMP: <span className="font-medium text-slate-800">{issue.bbmp_ward}</span>
+                      </p>
+                    )}
+                    {issue.bbmp_ticket_ref && (
+                      <p className="font-mono text-[11px] font-semibold text-blue-700">
+                        {issue.bbmp_ticket_ref}
+                      </p>
+                    )}
                     <p className="font-mono tabular-nums">
                       {issue.latitude.toFixed(5)}, {issue.longitude.toFixed(5)}
                     </p>
