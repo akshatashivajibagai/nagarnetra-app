@@ -30,6 +30,7 @@ from sqlalchemy import (
     Text,
     create_engine,
     func,
+    text,
 )
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
@@ -84,6 +85,83 @@ BENGALURU_ZONES = [
     ("Jayanagar 4th Block", 12.9299, 77.5824, 0.75),
 ]
 
+BBMP_ZONE_CATALOG: Dict[str, Dict[str, str]] = {
+    "Silk Board Junction": {
+        "bbmp_zone": "Bommanahalli Zone",
+        "bbmp_ward": "Ward 174 · HSR / Silk Board",
+        "road_squad": "BBMP Bommanahalli Road Squad A",
+        "swd_squad": "BBMP Bommanahalli SWD Desilting Unit",
+        "swm_squad": "BBMP Ward 174 SWM Marshals",
+    },
+    "Indiranagar 100ft Rd": {
+        "bbmp_zone": "East Zone",
+        "bbmp_ward": "Ward 80 · Hoysala Nagar (Indiranagar)",
+        "road_squad": "BBMP East Zone Road Patch Crew #2",
+        "swd_squad": "BWSSB & BBMP East SWD Crew #4",
+        "swm_squad": "BBMP East Zone SWM Rapid Unit",
+    },
+    "Koramangala 80ft Rd": {
+        "bbmp_zone": "South Zone",
+        "bbmp_ward": "Ward 151 · Koramangala",
+        "road_squad": "BBMP South Road Maintenance Unit #3",
+        "swd_squad": "BBMP South SWD Emergency Team",
+        "swm_squad": "BBMP Ward 151 Sanitation & SWM Squad",
+    },
+    "MG Road Corridor": {
+        "bbmp_zone": "East Zone",
+        "bbmp_ward": "Ward 111 · Shanthala Nagar (CBD)",
+        "road_squad": "BBMP Major Roads CBD Taskforce",
+        "swd_squad": "BBMP Central SWD Cell",
+        "swm_squad": "BBMP CBD Night Sanitation Unit",
+    },
+    "Hebbal Flyover Ramp": {
+        "bbmp_zone": "Yelahanka Zone",
+        "bbmp_ward": "Ward 21 · Hebbal",
+        "road_squad": "BBMP Yelahanka & NHAI Joint Road Unit",
+        "swd_squad": "BBMP Yelahanka SWD Drain Team",
+        "swm_squad": "BBMP Ward 21 SWM Enforcement",
+    },
+    "Whitefield ITPL Rd": {
+        "bbmp_zone": "Mahadevapura Zone",
+        "bbmp_ward": "Ward 84 · Hagadur / ITPL",
+        "road_squad": "BBMP Mahadevapura Road Engineering Squad",
+        "swd_squad": "BBMP Mahadevapura SWD & Culvert Team",
+        "swm_squad": "BBMP Ward 84 SWM Marshal Team",
+    },
+    "Jayanagar 4th Block": {
+        "bbmp_zone": "South Zone",
+        "bbmp_ward": "Ward 168 · Pattabhiramanagar (Jayanagar)",
+        "road_squad": "BBMP South Road Squad A",
+        "swd_squad": "BBMP South SWD Maintenance Crew",
+        "swm_squad": "BBMP Ward 168 Sanitation Team",
+    },
+    "Bengaluru Urban Sector": {
+        "bbmp_zone": "BBMP Central Control",
+        "bbmp_ward": "Central Municipal Grid",
+        "road_squad": "BBMP Central Rapid Road Squad",
+        "swd_squad": "BBMP Central SWD Response Team",
+        "swm_squad": "BBMP Central SWM Marshals",
+    },
+}
+
+BBMP_DEPARTMENT_MAP: Dict[str, Dict[str, Any]] = {
+    "pothole": {
+        "department": "BBMP Road Infrastructure (Major Roads & Ward Engg.)",
+        "squad_key": "road_squad",
+        "sla_hours": 24,
+    },
+    "stagnant_water": {
+        "department": "BBMP Stormwater Drain (SWD) & BWSSB Cell",
+        "squad_key": "swd_squad",
+        "sla_hours": 12,
+    },
+    "illegal_garbage": {
+        "department": "BBMP Solid Waste Management (SWM) & Marshals",
+        "squad_key": "swm_squad",
+        "sla_hours": 18,
+    },
+}
+
 
 # ---------------------------------------------------------------------------
 # SQLAlchemy ORM Models
@@ -125,6 +203,12 @@ class Issue(Base):
     raw_image_url = Column(String(512), nullable=True)
     bounding_boxes = Column(Text, nullable=False, default="[]")
     assigned_crew = Column(String(128), nullable=True)
+    bbmp_zone = Column(String(128), nullable=False, default="BBMP Central Control")
+    bbmp_ward = Column(String(128), nullable=False, default="Central Municipal Grid")
+    bbmp_department = Column(String(160), nullable=False, default="BBMP Road Infrastructure")
+    bbmp_ticket_ref = Column(String(64), nullable=True)
+    bbmp_escalated_at = Column(DateTime(timezone=True), nullable=True)
+    resolution_notes = Column(Text, nullable=True)
     first_reported_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
     last_reported_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
     resolved_at = Column(DateTime(timezone=True), nullable=True)
@@ -160,6 +244,12 @@ class IssueOut(BaseModel):
     raw_image_url: Optional[str] = None
     bounding_boxes: List[Dict[str, Any]]
     assigned_crew: Optional[str] = None
+    bbmp_zone: str
+    bbmp_ward: str
+    bbmp_department: str
+    bbmp_ticket_ref: Optional[str] = None
+    bbmp_escalated_at: Optional[datetime] = None
+    resolution_notes: Optional[str] = None
     first_reported_at: datetime
     last_reported_at: datetime
     resolved_at: Optional[datetime] = None
@@ -172,8 +262,16 @@ class IssuePatchIn(BaseModel):
     status: Optional[str] = Field(default=None, description="Open | In Progress | Resolved | Dismissed")
     assigned_crew: Optional[str] = Field(default=None, max_length=128)
     description: Optional[str] = Field(default=None, max_length=1000)
+    resolution_notes: Optional[str] = Field(default=None, max_length=1000)
+    bbmp_department: Optional[str] = Field(default=None, max_length=160)
     priority_score: Optional[int] = Field(default=None, ge=0, le=100)
     priority_level: Optional[str] = Field(default=None, description="Critical | High | Medium | Low")
+
+
+class BbmpEscalateIn(BaseModel):
+    squad: Optional[str] = Field(default=None, max_length=128)
+    department: Optional[str] = Field(default=None, max_length=160)
+    notes: Optional[str] = Field(default=None, max_length=1000)
 
 
 class DeviceOut(BaseModel):
@@ -247,6 +345,23 @@ def infer_bengaluru_zone(lat: float, lon: float) -> Tuple[str, float]:
                 best_zone = name
                 best_weight = weight
     return best_zone, best_weight
+
+
+def resolve_bbmp_routing(zone_name: str, category: str) -> Dict[str, str]:
+    """Return BBMP zone, ward, nodal department, and default response squad."""
+    zone_meta = BBMP_ZONE_CATALOG.get(zone_name, BBMP_ZONE_CATALOG["Bengaluru Urban Sector"])
+    dept_meta = BBMP_DEPARTMENT_MAP.get(category, BBMP_DEPARTMENT_MAP["pothole"])
+    return {
+        "bbmp_zone": zone_meta["bbmp_zone"],
+        "bbmp_ward": zone_meta["bbmp_ward"],
+        "bbmp_department": dept_meta["department"],
+        "default_squad": zone_meta[dept_meta["squad_key"]],
+    }
+
+
+def generate_bbmp_ticket_ref(issue_id: int) -> str:
+    year = datetime.now(timezone.utc).year
+    return f"BBMP-SAH-{year}-{issue_id:04d}"
 
 
 # ---------------------------------------------------------------------------
@@ -814,7 +929,7 @@ def seed_database_if_empty() -> None:
             },
         ]
 
-        for spec in seed_specs:
+        for idx, spec in enumerate(seed_specs, start=1):
             first_ts = now - timedelta(hours=spec["hours_ago"])
             last_ts = now - timedelta(minutes=25 if spec["status"] != "Resolved" else 180)
             p_score, p_level, sev_score = calculate_priority(
@@ -842,6 +957,8 @@ def seed_database_if_empty() -> None:
                     }
                 ]
             )
+            bbmp = resolve_bbmp_routing(spec["zone"], spec["category"])
+            is_escalated = spec["status"] in ("In Progress", "Resolved")
             issue = Issue(
                 category=spec["category"],
                 title=spec["title"],
@@ -860,6 +977,16 @@ def seed_database_if_empty() -> None:
                 raw_image_url=image_url,
                 bounding_boxes=bbox_json,
                 assigned_crew=spec["assigned_crew"],
+                bbmp_zone=bbmp["bbmp_zone"],
+                bbmp_ward=bbmp["bbmp_ward"],
+                bbmp_department=bbmp["bbmp_department"],
+                bbmp_ticket_ref=generate_bbmp_ticket_ref(idx) if is_escalated else None,
+                bbmp_escalated_at=(last_ts - timedelta(minutes=10)) if is_escalated else None,
+                resolution_notes=(
+                    "Debris cleared and footpath sanitized by BBMP Ward 168 SWM squad."
+                    if spec["status"] == "Resolved"
+                    else None
+                ),
                 first_reported_at=first_ts,
                 last_reported_at=last_ts,
                 resolved_at=(now - timedelta(hours=2)) if spec["status"] == "Resolved" else None,
@@ -871,6 +998,47 @@ def seed_database_if_empty() -> None:
         db.close()
 
 
+def migrate_sqlite_schema() -> None:
+    """Safely add BBMP columns to pre-existing SQLite infra.db and backfill values."""
+    migrations = [
+        ("bbmp_zone", "VARCHAR(128) NOT NULL DEFAULT 'BBMP Central Control'"),
+        ("bbmp_ward", "VARCHAR(128) NOT NULL DEFAULT 'Central Municipal Grid'"),
+        ("bbmp_department", "VARCHAR(160) NOT NULL DEFAULT 'BBMP Road Infrastructure'"),
+        ("bbmp_ticket_ref", "VARCHAR(64)"),
+        ("bbmp_escalated_at", "DATETIME"),
+        ("resolution_notes", "TEXT"),
+    ]
+    with engine.begin() as conn:
+        cols = {row[1] for row in conn.execute(text("PRAGMA table_info(issues)")).fetchall()}
+        for col_name, col_def in migrations:
+            if col_name not in cols:
+                conn.execute(text(f"ALTER TABLE issues ADD COLUMN {col_name} {col_def}"))
+
+    db = SessionLocal()
+    try:
+        rows = db.query(Issue).all()
+        changed = False
+        for item in rows:
+            bbmp = resolve_bbmp_routing(item.zone, item.category)
+            if not item.bbmp_zone or item.bbmp_zone == "BBMP Central Control":
+                item.bbmp_zone = bbmp["bbmp_zone"]
+                changed = True
+            if not item.bbmp_ward or item.bbmp_ward == "Central Municipal Grid":
+                item.bbmp_ward = bbmp["bbmp_ward"]
+                changed = True
+            if not item.bbmp_department or item.bbmp_department == "BBMP Road Infrastructure":
+                item.bbmp_department = bbmp["bbmp_department"]
+                changed = True
+            if item.status in ("In Progress", "Resolved") and not item.bbmp_ticket_ref:
+                item.bbmp_ticket_ref = generate_bbmp_ticket_ref(item.id)
+                item.bbmp_escalated_at = item.bbmp_escalated_at or item.last_reported_at
+                changed = True
+        if changed:
+            db.commit()
+    finally:
+        db.close()
+
+
 # ---------------------------------------------------------------------------
 # FastAPI Lifespan & App Initialization
 # ---------------------------------------------------------------------------
@@ -878,6 +1046,7 @@ def seed_database_if_empty() -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     Base.metadata.create_all(bind=engine)
+    migrate_sqlite_schema()
     seed_database_if_empty()
     yield
 
@@ -929,6 +1098,12 @@ def serialize_issue(issue: Issue) -> IssueOut:
         raw_image_url=issue.raw_image_url,
         bounding_boxes=boxes,
         assigned_crew=issue.assigned_crew,
+        bbmp_zone=issue.bbmp_zone,
+        bbmp_ward=issue.bbmp_ward,
+        bbmp_department=issue.bbmp_department,
+        bbmp_ticket_ref=issue.bbmp_ticket_ref,
+        bbmp_escalated_at=issue.bbmp_escalated_at,
+        resolution_notes=issue.resolution_notes,
         first_reported_at=issue.first_reported_at,
         last_reported_at=issue.last_reported_at,
         resolved_at=issue.resolved_at,
@@ -1097,6 +1272,7 @@ async def ingest_telemetry(
     )
 
     human_label = CATEGORY_LABELS.get(primary_category, primary_category.replace("_", " ").title())
+    bbmp = resolve_bbmp_routing(zone_name, primary_category)
     new_issue = Issue(
         category=primary_category,
         title=f"{human_label} Detected — {zone_name}",
@@ -1118,6 +1294,12 @@ async def ingest_telemetry(
         raw_image_url=raw_image_url,
         bounding_boxes=json.dumps(detections),
         assigned_crew=None,
+        bbmp_zone=bbmp["bbmp_zone"],
+        bbmp_ward=bbmp["bbmp_ward"],
+        bbmp_department=bbmp["bbmp_department"],
+        bbmp_ticket_ref=None,
+        bbmp_escalated_at=None,
+        resolution_notes=None,
         first_reported_at=event_ts,
         last_reported_at=event_ts,
         resolved_at=None,
@@ -1193,6 +1375,12 @@ def update_issue(
     if payload.description is not None:
         issue.description = payload.description.strip()
 
+    if payload.resolution_notes is not None:
+        issue.resolution_notes = payload.resolution_notes.strip() or None
+
+    if payload.bbmp_department is not None:
+        issue.bbmp_department = payload.bbmp_department.strip()
+
     if payload.priority_score is not None:
         issue.priority_score = payload.priority_score
         issue.priority_level = payload.priority_level or assign_priority_level(payload.priority_score)
@@ -1207,6 +1395,67 @@ def update_issue(
     db.commit()
     db.refresh(issue)
     return serialize_issue(issue)
+
+
+@app.post("/api/v1/issues/{issue_id}/escalate-bbmp", response_model=IssueOut)
+def escalate_issue_to_bbmp(
+    issue_id: int,
+    payload: Optional[BbmpEscalateIn] = None,
+    db: Session = Depends(get_db),
+):
+    """Dispatch an infrastructure issue to BBMP Sahaaya 2.0 with zone/ward squad assignment."""
+    issue = db.query(Issue).filter(Issue.id == issue_id).first()
+    if issue is None:
+        raise HTTPException(status_code=404, detail=f"Issue {issue_id} not found.")
+
+    bbmp = resolve_bbmp_routing(issue.zone, issue.category)
+    issue.bbmp_zone = issue.bbmp_zone or bbmp["bbmp_zone"]
+    issue.bbmp_ward = issue.bbmp_ward or bbmp["bbmp_ward"]
+
+    if payload and payload.department:
+        issue.bbmp_department = payload.department.strip()
+    elif not issue.bbmp_department:
+        issue.bbmp_department = bbmp["bbmp_department"]
+
+    if payload and payload.squad and payload.squad.strip():
+        issue.assigned_crew = payload.squad.strip()
+    elif not issue.assigned_crew:
+        issue.assigned_crew = bbmp["default_squad"]
+
+    if payload and payload.notes and payload.notes.strip():
+        issue.resolution_notes = payload.notes.strip()
+
+    if not issue.bbmp_ticket_ref:
+        issue.bbmp_ticket_ref = generate_bbmp_ticket_ref(issue.id)
+
+    issue.bbmp_escalated_at = issue.bbmp_escalated_at or datetime.now(timezone.utc)
+
+    if issue.status == "Open":
+        issue.status = "In Progress"
+
+    db.commit()
+    db.refresh(issue)
+    return serialize_issue(issue)
+
+
+@app.get("/api/v1/bbmp/directory")
+def get_bbmp_directory():
+    """Return BBMP Sahaaya helpline, zone/ward routing catalog, and rapid-response squads."""
+    squads = sorted(
+        {
+            meta[key]
+            for meta in BBMP_ZONE_CATALOG.values()
+            for key in ("road_squad", "swd_squad", "swm_squad")
+        }
+    )
+    return {
+        "helpline": "1533",
+        "whatsapp": "+91-94806-85700",
+        "portal_url": "https://sahaaya.bbmp.gov.in",
+        "departments": [v["department"] for v in BBMP_DEPARTMENT_MAP.values()],
+        "squads": squads,
+        "zones": BBMP_ZONE_CATALOG,
+    }
 
 
 @app.get("/api/v1/devices", response_model=List[DeviceOut])
@@ -1260,11 +1509,14 @@ def get_dashboard_stats(db: Session = Depends(get_db)):
         .all()
     )
 
+    bbmp_escalated_count = sum(1 for i in issues if i.bbmp_ticket_ref)
+
     return {
         "total_issues": total_issues,
         "open_issues": by_status["Open"],
         "in_progress_issues": by_status["In Progress"],
         "resolved_issues": by_status["Resolved"],
+        "bbmp_escalated_issues": bbmp_escalated_count,
         "total_reports": total_reports,
         "deduplicated_merges": max(0, total_reports - total_issues),
         "avg_priority_score": avg_priority,
